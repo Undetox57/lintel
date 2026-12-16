@@ -23,13 +23,13 @@ KOMUTLAR:
     daemon                        Bildirim servisini başlatır (varsayılan)
     dismiss [ID]                  En üstteki veya belirtilen ID'li bildirimi kapatır
     dismiss-all                   Ekrandaki tüm bildirimleri kapatır
-    restore                       Kapatılan son bildirimi geçmişten geri çağırır
+    restore [ID]                  Son veya belirtilen ID'li bildirimi geçmişten geri çağırır
     invoke [ID] [AKSIYON]         Aktif bildirimin aksiyonunu tetikler
     list [--json]                 Ekrandaki aktif bildirimleri listeler
     dnd [on|off|toggle]           Rahatsız Etme modunu sorgular veya değiştirir
     status [--json]               Aktif bildirim, geçmiş ve DND durumunu gösterir
     subscribe                     Durum değişimlerini canlı JSON satırları olarak akıtır
-    history [--json] [--limit N] [--clear]
+    history [--json] [--limit N] [--clear] [--remove ID]
                                   Son bildirim geçmişini listeler veya temizler
     reload                        ~/.config/lintel/config.toml dosyasını yeniden yükler
     init-config [--force]         Varsayılan soft-edge config.toml dosyasını oluşturur
@@ -176,7 +176,19 @@ fn main() -> ExitCode {
             run_ctl(IpcRequest::Dismiss { id }, false)
         }
         "dismiss-all" => run_ctl(IpcRequest::DismissAll, false),
-        "restore" => run_ctl(IpcRequest::Restore, false),
+        "restore" => {
+            let id = match args.get(1) {
+                Some(raw) => match raw.parse::<u32>() {
+                    Ok(v) => Some(v),
+                    Err(_) => {
+                        eprintln!("Hata: Geçersiz bildirim ID'si: {raw}");
+                        return ExitCode::FAILURE;
+                    }
+                },
+                None => None,
+            };
+            run_ctl(IpcRequest::Restore { id }, false)
+        }
         "invoke" => {
             let (id, action) = match (args.get(1), args.get(2)) {
                 (None, _) => (None, None),
@@ -225,12 +237,28 @@ fn main() -> ExitCode {
         "history" => {
             let mut json_mode = false;
             let mut clear_mode = false;
+            let mut remove_id = None;
             let mut limit = None;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
                     "--json" => json_mode = true,
                     "--clear" => clear_mode = true,
+                    "--remove" => {
+                        if let Some(val) = args.get(i + 1) {
+                            match val.parse::<u32>() {
+                                Ok(id) => remove_id = Some(id),
+                                Err(_) => {
+                                    eprintln!("Hata: Geçersiz --remove ID'si: {val}");
+                                    return ExitCode::FAILURE;
+                                }
+                            }
+                            i += 1;
+                        } else {
+                            eprintln!("Hata: --remove bir ID bekliyor");
+                            return ExitCode::FAILURE;
+                        }
+                    }
                     "--limit" => {
                         if let Some(val) = args.get(i + 1) {
                             match val.parse::<usize>() {
@@ -253,7 +281,9 @@ fn main() -> ExitCode {
                 }
                 i += 1;
             }
-            if clear_mode {
+            if let Some(id) = remove_id {
+                run_ctl(IpcRequest::RemoveHistory { id }, json_mode)
+            } else if clear_mode {
                 run_ctl(IpcRequest::ClearHistory, json_mode)
             } else {
                 run_ctl(IpcRequest::History { limit }, json_mode)

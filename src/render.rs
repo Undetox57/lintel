@@ -85,8 +85,8 @@ pub struct Renderer {
 impl Renderer {
     pub fn new(icon_theme: &str) -> Result<Self, String> {
         let regular = load_font(REGULAR_FONT_CANDIDATES, "sans-serif")?;
-        let bold = load_font(BOLD_FONT_CANDIDATES, "sans-serif:bold")
-            .unwrap_or_else(|_| regular.clone());
+        let bold =
+            load_font(BOLD_FONT_CANDIDATES, "sans-serif:bold").unwrap_or_else(|_| regular.clone());
         Ok(Self {
             regular,
             bold,
@@ -188,12 +188,9 @@ impl Renderer {
         scale_i: i32,
     ) -> PreparedCard<'a> {
         let icon_phys = config.icon_size * (scale_i as u32);
-        let icon = self.icons.resolve_for(
-            notif,
-            &config.icon_theme,
-            icon_phys,
-            8.0 * (scale_i as f32),
-        );
+        let icon =
+            self.icons
+                .resolve_for(notif, &config.icon_theme, icon_phys, 8.0 * (scale_i as f32));
 
         let icon_logical = config.icon_size as f32;
         let text_w = if icon.is_some() {
@@ -482,9 +479,13 @@ impl Renderer {
                     pixmap.fill_path(&btn_path, &fill_paint, FillRule::Winding, transform, None);
                 }
 
-                if let Some(btn_border) =
-                    rounded_rect_path(bx + 0.5, by + 0.5, btn_w - 1.0, ACTION_BTN_HEIGHT - 1.0, 7.5)
-                {
+                if let Some(btn_border) = rounded_rect_path(
+                    bx + 0.5,
+                    by + 0.5,
+                    btn_w - 1.0,
+                    ACTION_BTN_HEIGHT - 1.0,
+                    7.5,
+                ) {
                     let mut stroke_paint = Paint::default();
                     stroke_paint.set_color(
                         if is_hovered {
@@ -499,13 +500,7 @@ impl Renderer {
                         width: 1.0,
                         ..Stroke::default()
                     };
-                    pixmap.stroke_path(
-                        &btn_border,
-                        &stroke_paint,
-                        &stroke,
-                        transform,
-                        None,
-                    );
+                    pixmap.stroke_path(&btn_border, &stroke_paint, &stroke, transform, None);
                 }
 
                 let btn_text_max = (btn_w - 12.0).max(20.0);
@@ -631,14 +626,7 @@ fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Option<Skia
     pb.line_to(x + w - r, y);
     pb.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
     pb.line_to(x + w, y + h - r);
-    pb.cubic_to(
-        x + w,
-        y + h - r + k,
-        x + w - r + k,
-        y + h,
-        x + w - r,
-        y + h,
-    );
+    pb.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
     pb.line_to(x + r, y + h);
     pb.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
     pb.line_to(x, y + r);
@@ -775,7 +763,9 @@ fn draw_text(
     logical_y: f32,
     text: &str,
 ) {
-    let scaled = style.font.as_scaled(PxScale::from(style.size * style.scale_f));
+    let scaled = style
+        .font
+        .as_scaled(PxScale::from(style.size * style.scale_f));
     let mut cursor_x = logical_x * style.scale_f;
     let baseline_y = logical_y * style.scale_f + scaled.ascent();
     let img_w = pixmap.width() as i32;
@@ -815,14 +805,16 @@ fn draw_text(
                 let dst_b = f32::from(data[idx + 2]);
                 let dst_a = f32::from(data[idx + 3]);
 
-                data[idx] =
-                    (f32::from(color.0) * src_a + dst_r * inv_a).round().clamp(0.0, 255.0) as u8;
-                data[idx + 1] =
-                    (f32::from(color.1) * src_a + dst_g * inv_a).round().clamp(0.0, 255.0) as u8;
-                data[idx + 2] =
-                    (f32::from(color.2) * src_a + dst_b * inv_a).round().clamp(0.0, 255.0) as u8;
-                data[idx + 3] =
-                    (255.0 * src_a + dst_a * inv_a).round().clamp(0.0, 255.0) as u8;
+                data[idx] = (f32::from(color.0) * src_a + dst_r * inv_a)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                data[idx + 1] = (f32::from(color.1) * src_a + dst_g * inv_a)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                data[idx + 2] = (f32::from(color.2) * src_a + dst_b * inv_a)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                data[idx + 3] = (255.0 * src_a + dst_a * inv_a).round().clamp(0.0, 255.0) as u8;
             });
         }
     }

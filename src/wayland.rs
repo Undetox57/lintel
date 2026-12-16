@@ -161,6 +161,12 @@ impl AppState {
         self.config = new_cfg;
         self.config_mtime = mtime;
         self.store.set_history_limit(self.config.history_limit);
+        let persist = self
+            .config
+            .persist_history
+            .then(Config::history_path)
+            .flatten();
+        self.store.set_persist_path(persist);
         if theme_changed {
             self.renderer.clear_icon_cache();
         }
@@ -421,9 +427,10 @@ impl AppState {
                 self.broadcast_status();
                 self.ok_response(Some(format!("{count} bildirim kapatıldı")), None, None)
             }
-            IpcRequest::Restore => {
+            IpcRequest::Restore { id } => {
                 if let Some(restored_id) =
-                    self.store.restore(&self.config, Instant::now(), self.hovered)
+                    self.store
+                        .restore(id, &self.config, Instant::now(), self.hovered)
                 {
                     self.sync_ui();
                     self.reschedule_timer();
@@ -474,7 +481,11 @@ impl AppState {
                     DndMode::Toggle => self.store.toggle_dnd(),
                 };
                 self.broadcast_status();
-                self.ok_response(Some(if state { "on" } else { "off" }.to_string()), None, None)
+                self.ok_response(
+                    Some(if state { "on" } else { "off" }.to_string()),
+                    None,
+                    None,
+                )
             }
             IpcRequest::Status | IpcRequest::Subscribe => self.ok_response(None, None, None),
             IpcRequest::History { limit } => {
@@ -488,6 +499,16 @@ impl AppState {
                     None,
                     None,
                 )
+            }
+            IpcRequest::RemoveHistory { id } => {
+                if self.store.remove_history(id) {
+                    self.broadcast_status();
+                    self.ok_response(Some(format!("Geçmiş kaydı silindi (id: {id})")), None, None)
+                } else {
+                    IpcResponse::Err {
+                        error: format!("Geçmişte id={id} bulunamadı"),
+                    }
+                }
             }
             IpcRequest::Reload => match self.reload_config(true) {
                 Ok(_) => {
@@ -902,6 +923,7 @@ pub fn run_daemon(config: Config, config_mtime: Option<SystemTime>) -> Result<()
         .map_err(|e| format!("IPC kaynağı eklenemedi: {e}"))?;
 
     let history_limit = config.history_limit;
+    let persist_path = config.persist_history.then(Config::history_path).flatten();
     let mut state = AppState {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
@@ -915,7 +937,7 @@ pub fn run_daemon(config: Config, config_mtime: Option<SystemTime>) -> Result<()
         loop_signal,
         pointer: None,
         surface: None,
-        store: NotificationStore::new(history_limit),
+        store: NotificationStore::with_persistence(history_limit, persist_path),
         renderer,
         config,
         config_mtime,

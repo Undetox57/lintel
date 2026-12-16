@@ -21,16 +21,31 @@ pub enum DndMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "kebab-case")]
 pub enum IpcRequest {
-    Dismiss { id: Option<u32> },
+    Dismiss {
+        id: Option<u32>,
+    },
     DismissAll,
-    Restore,
-    Invoke { id: Option<u32>, action: Option<String> },
+    Restore {
+        #[serde(default)]
+        id: Option<u32>,
+    },
+    Invoke {
+        id: Option<u32>,
+        action: Option<String>,
+    },
     List,
-    Dnd { mode: DndMode },
+    Dnd {
+        mode: DndMode,
+    },
     Status,
     Subscribe,
-    History { limit: Option<usize> },
+    History {
+        limit: Option<usize>,
+    },
     ClearHistory,
+    RemoveHistory {
+        id: u32,
+    },
     Reload,
     Quit,
 }

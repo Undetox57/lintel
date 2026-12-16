@@ -184,6 +184,7 @@ pub struct Config {
     pub group_duplicates: bool,
     pub max_visible: usize,
     pub history_limit: usize,
+    pub persist_history: bool,
     pub timeout_low_ms: u64,
     pub timeout_normal_ms: u64,
     pub timeout_critical_ms: u64,
@@ -195,14 +196,14 @@ impl Default for Config {
         Self {
             anchor: AnchorPos::TopRight,
             // Soft-Edge Koyu Tema
-            background: Rgba(0x14, 0x16, 0x1a, 0xe0),        // #14161ae0 (%88)
+            background: Rgba(0x14, 0x16, 0x1a, 0xe0), // #14161ae0 (%88)
             surface_secondary: Rgba(0x1f, 0x22, 0x29, 0xff), // #1f2229
-            text_primary: Rgba(0xe6, 0xe8, 0xec, 0xff),      // #e6e8ec
-            text_secondary: Rgba(0x9a, 0xa0, 0xaa, 0xff),    // #9aa0aa
-            accent: Rgba(0xd6, 0xb8, 0x8d, 0xff),            // #d6b88d
-            border_low: Rgba(0x2d, 0x31, 0x3b, 0xff),        // #2d313b
-            border_normal: Rgba(0xd6, 0xb8, 0x8d, 0x66),     // #d6b88d66
-            border_critical: Rgba(0xe0, 0x6c, 0x75, 0xff),   // #e06c75
+            text_primary: Rgba(0xe6, 0xe8, 0xec, 0xff), // #e6e8ec
+            text_secondary: Rgba(0x9a, 0xa0, 0xaa, 0xff), // #9aa0aa
+            accent: Rgba(0xd6, 0xb8, 0x8d, 0xff),     // #d6b88d
+            border_low: Rgba(0x2d, 0x31, 0x3b, 0xff), // #2d313b
+            border_normal: Rgba(0xd6, 0xb8, 0x8d, 0x66), // #d6b88d66
+            border_critical: Rgba(0xe0, 0x6c, 0x75, 0xff), // #e06c75
             card_width: 320,
             margin: 12,
             padding: 14.0,
@@ -213,6 +214,7 @@ impl Default for Config {
             group_duplicates: true,
             max_visible: 5,
             history_limit: 50,
+            persist_history: true,
             timeout_low_ms: 3000,
             timeout_normal_ms: 5000,
             timeout_critical_ms: 0,
@@ -264,10 +266,27 @@ impl Config {
         {
             return Some(PathBuf::from(xdg).join("lintel").join("config.toml"));
         }
-        env::var("HOME")
-            .ok()
-            .filter(|h| !h.is_empty())
-            .map(|home| PathBuf::from(home).join(".config").join("lintel").join("config.toml"))
+        env::var("HOME").ok().filter(|h| !h.is_empty()).map(|home| {
+            PathBuf::from(home)
+                .join(".config")
+                .join("lintel")
+                .join("config.toml")
+        })
+    }
+
+    pub fn history_path() -> Option<PathBuf> {
+        if let Ok(xdg) = env::var("XDG_STATE_HOME")
+            && !xdg.is_empty()
+        {
+            return Some(PathBuf::from(xdg).join("lintel").join("history.json"));
+        }
+        env::var("HOME").ok().filter(|h| !h.is_empty()).map(|home| {
+            PathBuf::from(home)
+                .join(".local")
+                .join("state")
+                .join("lintel")
+                .join("history.json")
+        })
     }
 
     pub fn current_mtime() -> Option<SystemTime> {

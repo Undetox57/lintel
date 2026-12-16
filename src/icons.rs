@@ -283,7 +283,9 @@ fn decode_image_data(img: &ImageData, target_px: u32) -> Option<Pixmap> {
     let h = img.height as usize;
     let stride = img.rowstride as usize;
     let ch = img.channels as usize;
-    let needed = (h - 1).checked_mul(stride)?.checked_add(w.checked_mul(ch)?)?;
+    let needed = (h - 1)
+        .checked_mul(stride)?
+        .checked_add(w.checked_mul(ch)?)?;
     if img.data.len() < needed {
         return None;
     }

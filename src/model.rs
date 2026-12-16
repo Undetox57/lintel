@@ -1,4 +1,6 @@
 use std::collections::VecDeque;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -94,13 +96,13 @@ pub struct HistoryEntry {
     pub summary: String,
     pub body: String,
     pub urgency: Urgency,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub app_icon: String,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_path: Option<String>,
     #[serde(skip)]
     pub actions: Vec<(String, String)>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<u8>,
 }
 
@@ -129,23 +131,81 @@ pub struct NotificationStore {
     history: VecDeque<HistoryEntry>,
     dnd: bool,
     history_limit: usize,
+    persist_path: Option<PathBuf>,
+}
+
+fn load_history_file(path: &Path, limit: usize) -> VecDeque<HistoryEntry> {
+    if limit == 0 {
+        return VecDeque::new();
+    }
+    let Ok(bytes) = fs::read(path) else {
+        return VecDeque::new();
+    };
+    let Ok(mut entries) = serde_json::from_slice::<Vec<HistoryEntry>>(&bytes) else {
+        return VecDeque::new();
+    };
+    entries.truncate(limit);
+    VecDeque::from(entries)
 }
 
 impl NotificationStore {
+    #[allow(dead_code)]
     pub fn new(history_limit: usize) -> Self {
+        Self::with_persistence(history_limit, None)
+    }
+
+    pub fn with_persistence(history_limit: usize, persist_path: Option<PathBuf>) -> Self {
+        let history = persist_path
+            .as_deref()
+            .map(|p| load_history_file(p, history_limit))
+            .unwrap_or_else(|| VecDeque::with_capacity(history_limit));
+
+        let max_id = history.iter().map(|e| e.id).max().unwrap_or(0);
+        let next_id = max_id.wrapping_add(1).max(1);
+
         Self {
-            next_id: 1,
+            next_id,
             active: Vec::new(),
-            history: VecDeque::with_capacity(history_limit),
+            history,
             dnd: false,
             history_limit,
+            persist_path,
+        }
+    }
+
+    fn save_history(&self) {
+        let Some(path) = &self.persist_path else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let Ok(bytes) = serde_json::to_vec(&self.history) else {
+            return;
+        };
+        let tmp_path = path.with_extension("json.tmp");
+        if fs::write(&tmp_path, bytes).is_ok() {
+            let _ = fs::rename(&tmp_path, path);
+        }
+    }
+
+    pub fn set_persist_path(&mut self, path: Option<PathBuf>) {
+        let changed = self.persist_path != path;
+        self.persist_path = path;
+        if changed && self.persist_path.is_some() {
+            self.save_history();
         }
     }
 
     pub fn set_history_limit(&mut self, limit: usize) {
         self.history_limit = limit;
+        let mut trimmed = false;
         while self.history.len() > self.history_limit {
             self.history.pop_back();
+            trimmed = true;
+        }
+        if trimmed {
+            self.save_history();
         }
     }
 
@@ -197,8 +257,21 @@ impl NotificationStore {
 
     pub fn clear_history(&mut self) -> usize {
         let count = self.history.len();
-        self.history.clear();
+        if count > 0 {
+            self.history.clear();
+            self.save_history();
+        }
         count
+    }
+
+    pub fn remove_history(&mut self, id: u32) -> bool {
+        if let Some(pos) = self.history.iter().position(|e| e.id == id) {
+            self.history.remove(pos);
+            self.save_history();
+            true
+        } else {
+            false
+        }
     }
 
     fn alloc_id(&mut self) -> u32 {
@@ -250,7 +323,13 @@ impl NotificationStore {
         }
     }
 
-    fn record_history(&mut self, id: u32, req: &IncomingNotification, urgency: Urgency, skip: bool) {
+    fn record_history(
+        &mut self,
+        id: u32,
+        req: &IncomingNotification,
+        urgency: Urgency,
+        skip: bool,
+    ) {
         if skip || self.history_limit == 0 {
             return;
         }
@@ -269,6 +348,7 @@ impl NotificationStore {
             existing.image_path = req.image_path.clone();
             existing.actions = req.actions.clone();
             existing.progress = req.progress;
+            self.save_history();
             return;
         }
 
@@ -287,6 +367,7 @@ impl NotificationStore {
             actions: req.actions.clone(),
             progress: req.progress,
         });
+        self.save_history();
     }
 
     pub fn push(
@@ -334,8 +415,12 @@ impl NotificationStore {
         {
             let mut notif = self.active.remove(dup_idx);
             notif.count = notif.count.saturating_add(1);
-            notif.remaining =
-                Self::compute_timeout(effective_urgency, req.expire_timeout, rule.timeout_ms, config);
+            notif.remaining = Self::compute_timeout(
+                effective_urgency,
+                req.expire_timeout,
+                rule.timeout_ms,
+                config,
+            );
             notif.timer_started = if notif.remaining.is_some() && !hovered {
                 Some(now)
             } else {
@@ -361,8 +446,12 @@ impl NotificationStore {
             return (id, false);
         }
 
-        let remaining =
-            Self::compute_timeout(effective_urgency, req.expire_timeout, rule.timeout_ms, config);
+        let remaining = Self::compute_timeout(
+            effective_urgency,
+            req.expire_timeout,
+            rule.timeout_ms,
+            config,
+        );
         let timer_started = if remaining.is_some() && !hovered {
             Some(now)
         } else {
@@ -397,19 +486,41 @@ impl NotificationStore {
         (id, true)
     }
 
-    pub fn restore(&mut self, config: &Config, now: Instant, hovered: bool) -> Option<u32> {
-        let entry = self
-            .history
-            .iter()
-            .find(|h| !self.active.iter().any(|a| a.id == h.id))?
-            .clone();
+    pub fn restore(
+        &mut self,
+        id: Option<u32>,
+        config: &Config,
+        now: Instant,
+        hovered: bool,
+    ) -> Option<u32> {
+        let entry = if let Some(target_id) = id {
+            if let Some(pos) = self.active.iter().position(|a| a.id == target_id) {
+                let mut notif = self.active.remove(pos);
+                let rule = config.resolve_rules(
+                    &notif.app_name,
+                    &notif.summary,
+                    &notif.body,
+                    notif.urgency,
+                );
+                notif.remaining = Self::compute_timeout(notif.urgency, -1, rule.timeout_ms, config);
+                notif.timer_started = if notif.remaining.is_some() && !hovered {
+                    Some(now)
+                } else {
+                    None
+                };
+                self.active.insert(0, notif);
+                return Some(target_id);
+            }
+            self.history.iter().find(|h| h.id == target_id)?.clone()
+        } else {
+            self.history
+                .iter()
+                .find(|h| !self.active.iter().any(|a| a.id == h.id))?
+                .clone()
+        };
 
-        let rule = config.resolve_rules(
-            &entry.app_name,
-            &entry.summary,
-            &entry.body,
-            entry.urgency,
-        );
+        let rule =
+            config.resolve_rules(&entry.app_name, &entry.summary, &entry.body, entry.urgency);
         let remaining = Self::compute_timeout(entry.urgency, -1, rule.timeout_ms, config);
         let timer_started = if remaining.is_some() && !hovered {
             Some(now)
@@ -417,11 +528,11 @@ impl NotificationStore {
             None
         };
 
-        let id = entry.id;
+        let restored_id = entry.id;
         self.active.insert(
             0,
             Notification {
-                id,
+                id: restored_id,
                 app_name: entry.app_name,
                 app_icon: entry.app_icon,
                 image_path: entry.image_path,
@@ -439,7 +550,7 @@ impl NotificationStore {
                 timer_started,
             },
         );
-        Some(id)
+        Some(restored_id)
     }
 
     pub fn invoke_action(
@@ -588,9 +699,19 @@ mod tests {
         let mut store = NotificationStore::new(10);
         let now = Instant::now();
 
-        let (id1, shown1) = store.push(sample_req("Sohbet", "Yeni Mesaj", "Selam"), &cfg, now, false);
+        let (id1, shown1) = store.push(
+            sample_req("Sohbet", "Yeni Mesaj", "Selam"),
+            &cfg,
+            now,
+            false,
+        );
         assert!(shown1);
-        let (id2, shown2) = store.push(sample_req("Sohbet", "Yeni Mesaj", "Selam"), &cfg, now, false);
+        let (id2, shown2) = store.push(
+            sample_req("Sohbet", "Yeni Mesaj", "Selam"),
+            &cfg,
+            now,
+            false,
+        );
         assert!(shown2);
         assert_eq!(id1, id2);
         assert_eq!(store.active().len(), 1);
@@ -599,7 +720,7 @@ mod tests {
         assert_eq!(store.dismiss(None), Some(id1));
         assert!(store.active().is_empty());
 
-        let restored = store.restore(&cfg, now, false);
+        let restored = store.restore(None, &cfg, now, false);
         assert_eq!(restored, Some(id1));
         assert_eq!(store.active().len(), 1);
 
@@ -637,5 +758,29 @@ mod tests {
         let (_, shown_spam) = store.push(sample_req("Spam", "Reklam", ""), &cfg, now, false);
         assert!(!shown_spam);
         assert_eq!(store.history(None).len(), 2);
+    }
+
+    #[test]
+    fn persistent_history_roundtrip_and_targeted_restore() {
+        let tmp = std::env::temp_dir().join(format!("lintel-test-{}.json", std::process::id()));
+        let _ = fs::remove_file(&tmp);
+
+        let cfg = Config::default();
+        let now = Instant::now();
+        let (id1, id2) = {
+            let mut store = NotificationStore::with_persistence(10, Some(tmp.clone()));
+            let (a, _) = store.push(sample_req("AppA", "İlk", "Gövde 1"), &cfg, now, false);
+            let (b, _) = store.push(sample_req("AppB", "İkinci", "Gövde 2"), &cfg, now, false);
+            (a, b)
+        };
+
+        let mut reloaded = NotificationStore::with_persistence(10, Some(tmp.clone()));
+        assert_eq!(reloaded.history(None).len(), 2);
+        assert_eq!(reloaded.restore(Some(id1), &cfg, now, false), Some(id1));
+        assert_eq!(reloaded.active()[0].summary, "İlk");
+        assert!(reloaded.remove_history(id2));
+        assert_eq!(reloaded.history(None).len(), 1);
+
+        let _ = fs::remove_file(&tmp);
     }
 }
